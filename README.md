@@ -8,8 +8,12 @@ MacBook lid closed, including on battery power.
 
 1. Move **SleepToggle.app** to **Applications** and open it.
 2. Click the cup in the menu bar or press **Control + Option + Command + N**.
-   An outlined cup means normal sleep; a filled cup means Keep Awake is on.
+   A plain cup means Keep Awake is on; a crossed-out cup means normal sleep.
 3. Right-click the cup for **Settings**, **Launch at Login**, and **Quit**.
+
+Successful toggles play distinct short sounds: **Tink** for on and **Pop** for
+off. Startup, background status checks, canceled authorization, and automatic
+cleanup stay silent.
 
 The first toggle after each app launch asks for your administrator password
 in a macOS authorization dialog. Later toggles in that app session do not.
@@ -26,6 +30,8 @@ disabled, the app requests authorization to restore normal sleep at startup.
 - **Launch at Login:** requested on the first launch from Applications. The
   menu shows the actual macOS registration status and opens Login Items when
   system approval is needed. Turning it off in macOS is respected.
+- **Play Toggle Sounds:** on by default; disable it from Settings or the
+  right-click menu to switch silently. Your preference is saved.
 
 Sleep prevention uses `pmset -a disablesleep 1`; disabling it uses
 `pmset -a disablesleep 0`. This is a **global** setting, so **Apple menu → Sleep

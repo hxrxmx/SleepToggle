@@ -183,6 +183,36 @@ final class ShortcutRecorder: NSButton {
     override func resignFirstResponder() -> Bool { stopRecording(); return super.resignFirstResponder() }
 }
 
+enum StatusIcon {
+    static let awake = make(crossedOut: false)
+    static let normalSleep = make(crossedOut: true)
+
+    private static func make(crossedOut: Bool) -> NSImage? {
+        guard let cup = NSImage(systemSymbolName: "cup.and.saucer", accessibilityDescription: nil) else { return nil }
+        let image = NSImage(size: NSSize(width: 20, height: 18), flipped: false) { bounds in
+            cup.draw(in: bounds.insetBy(dx: 1, dy: 0))
+            if crossedOut {
+                let slash = NSBezierPath()
+                slash.move(to: NSPoint(x: 2, y: 1))
+                slash.line(to: NSPoint(x: 18, y: 17))
+                slash.lineCapStyle = .round
+                // A transparent gap keeps the slash legible in both menu bar themes.
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current?.compositingOperation = .clear
+                slash.lineWidth = 4
+                slash.stroke()
+                NSGraphicsContext.restoreGraphicsState()
+                NSColor.black.setStroke()
+                slash.lineWidth = 1.8
+                slash.stroke()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var item: NSStatusItem!
     private var power: PowerSession?
@@ -199,6 +229,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var settings: NSWindow?
     private var recorder: ShortcutRecorder?
     private var loginCheckbox: NSButton?
+    private var soundsCheckbox: NSButton?
+    private var toggleSound: NSSound?
     private let defaults = UserDefaults.standard
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -207,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if siblings.contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
             NSApp.terminate(nil); return
         }
-        defaults.register(defaults: ["launchAtLoginWanted": true])
+        defaults.register(defaults: ["launchAtLoginWanted": true, "playToggleSounds": true])
         if let data = defaults.data(forKey: "shortcut"), let value = try? JSONDecoder().decode(Shortcut.self, from: data) { shortcut = value }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.target = self; item.button?.action = #selector(statusClick(_:))
@@ -230,10 +262,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return path.hasPrefix("/Applications/") || path.hasPrefix(FileManager.default.homeDirectoryForCurrentUser.path + "/Applications/")
     }
     private func updateIcon() {
-        let symbol = busy ? "hourglass" : (enabled ? "cup.and.saucer.fill" : "cup.and.saucer")
-        item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "SleepToggle")
+        item.button?.image = busy
+            ? NSImage(systemSymbolName: "hourglass", accessibilityDescription: "Switching")
+            : (enabled ? StatusIcon.awake : StatusIcon.normalSleep)
         item.button?.image?.isTemplate = true
-        let status = busy ? "Switching…" : (enabled ? "Keep Awake: On" : "Normal Sleep")
+        let status = busy ? "Switching…" : (enabled ? "Keep Awake: On" : "Keep Awake: Off — normal sleep")
         item.button?.toolTip = "SleepToggle — \(status) · \(shortcut.label)\nClick to toggle; right-click for settings"
         item.button?.setAccessibilityLabel("SleepToggle — " + status)
     }
@@ -241,10 +274,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if NSApp.currentEvent?.type == .rightMouseUp { showMenu() } else { toggle() }
     }
     @objc func toggle() {
-        changeMode(to: !enabled)
+        changeMode(to: !enabled, playSound: true)
     }
-    private func changeMode(to desired: Bool) {
+    private func changeMode(to desired: Bool, playSound: Bool = false) {
         guard !busy, !quitting, let power = power else { return }
+        let previous = enabled
         powerGeneration += 1
         busy = true; updateIcon()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -253,12 +287,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard let self = self else { return }
                 self.busy = false
                 switch result {
-                case .success(let state): self.enabled = state
+                case .success(let state):
+                    self.enabled = state
+                    if playSound && state != previous { self.playToggleSound(enabled: state) }
                 case .failure(let error): self.alert(error.localizedDescription)
                 }
                 self.updateIcon(); self.refreshPowerState()
             }
         }
+    }
+    private func playToggleSound(enabled: Bool) {
+        guard defaults.bool(forKey: "playToggleSounds") else { return }
+        toggleSound?.stop()
+        toggleSound = NSSound(named: NSSound.Name(enabled ? "Tink" : "Pop"))
+        toggleSound?.volume = 0.6
+        toggleSound?.play()
+    }
+    @objc private func toggleSounds() {
+        let wanted = !defaults.bool(forKey: "playToggleSounds")
+        defaults.set(wanted, forKey: "playToggleSounds")
+        soundsCheckbox?.state = wanted ? .on : .off
+        if !wanted { toggleSound?.stop() }
     }
     private func refreshPowerState() {
         guard !busy, !quitting, !queryInFlight else { return }
@@ -291,6 +340,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         preferences.target = self; menu.addItem(preferences)
         let login = NSMenuItem(title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self; login.state = loginState; menu.addItem(login)
+        let sounds = NSMenuItem(title: "Play Toggle Sounds", action: #selector(toggleSounds), keyEquivalent: "")
+        sounds.target = self; sounds.state = defaults.bool(forKey: "playToggleSounds") ? .on : .off; menu.addItem(sounds)
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit SleepToggle", action: #selector(quit), keyEquivalent: "q")
         quit.target = self; quit.isEnabled = !busy; menu.addItem(quit)
@@ -347,14 +398,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func showSettings() {
         if let settings = settings { NSApp.activate(ignoringOtherApps: true); settings.makeKeyAndOrderFront(nil); return }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 470, height: 270),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 470, height: 340),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "SleepToggle"; window.isReleasedWhenClosed = false; window.delegate = self; window.center()
         let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 15
         stack.translatesAutoresizingMaskIntoConstraints = false
         let heading = NSTextField(labelWithString: "Keep your Mac awake")
         heading.font = NSFont.systemFont(ofSize: 17, weight: .semibold); stack.addArrangedSubview(heading)
-        let explanation = NSTextField(wrappingLabelWithString: "Click the cup or press your shortcut to keep your Mac awake, even on battery with the lid closed.")
+        let explanation = NSTextField(wrappingLabelWithString: "Click the cup or press your shortcut to toggle Keep Awake. A plain cup means on; a crossed-out cup means off. Works on battery with the lid closed.")
         stack.addArrangedSubview(explanation)
         let shortcutRow = NSStackView(); shortcutRow.orientation = .horizontal; shortcutRow.spacing = 12
         shortcutRow.addArrangedSubview(NSTextField(labelWithString: "Keyboard shortcut:"))
@@ -378,6 +429,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         recorder = record; shortcutRow.addArrangedSubview(record); stack.addArrangedSubview(shortcutRow)
         let login = NSButton(checkboxWithTitle: "Launch at login", target: self, action: #selector(toggleLogin))
         login.state = loginState; loginCheckbox = login; stack.addArrangedSubview(login)
+        let sounds = NSButton(checkboxWithTitle: "Play sounds when toggling", target: self, action: #selector(toggleSounds))
+        sounds.state = defaults.bool(forKey: "playToggleSounds") ? .on : .off
+        soundsCheckbox = sounds; stack.addArrangedSubview(sounds)
         let note = NSTextField(wrappingLabelWithString: "Starts with sleep prevention off. The first toggle asks for your administrator password once per app session. While enabled,  → Sleep may be unavailable.")
         note.font = NSFont.systemFont(ofSize: 11); note.textColor = .secondaryLabelColor; stack.addArrangedSubview(note)
         let content = window.contentView!; content.addSubview(stack)
