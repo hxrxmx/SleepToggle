@@ -186,24 +186,28 @@ final class ShortcutRecorder: NSButton {
 enum StatusIcon {
     static let awake = make(crossedOut: false)
     static let normalSleep = make(crossedOut: true)
+    static let switching = NSImage(systemSymbolName: "hourglass", accessibilityDescription: "Switching")?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular))
 
     private static func make(crossedOut: Bool) -> NSImage? {
-        guard let cup = NSImage(systemSymbolName: "cup.and.saucer", accessibilityDescription: nil) else { return nil }
-        let image = NSImage(size: NSSize(width: 20, height: 18), flipped: false) { bounds in
-            cup.draw(in: bounds.insetBy(dx: 1, dy: 0))
+        guard let cup = NSImage(systemSymbolName: "cup.and.saucer.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)) else { return nil }
+        let image = NSImage(size: cup.size, flipped: false) { bounds in
+            cup.draw(in: bounds)
             if crossedOut {
+                let halfLength = (min(bounds.width, bounds.height) - 1) / 2
                 let slash = NSBezierPath()
-                slash.move(to: NSPoint(x: 2, y: 1))
-                slash.line(to: NSPoint(x: 18, y: 17))
+                slash.move(to: NSPoint(x: bounds.midX - halfLength, y: bounds.midY + halfLength))
+                slash.line(to: NSPoint(x: bounds.midX + halfLength, y: bounds.midY - halfLength))
                 slash.lineCapStyle = .round
                 // A transparent gap keeps the slash legible in both menu bar themes.
                 NSGraphicsContext.saveGraphicsState()
                 NSGraphicsContext.current?.compositingOperation = .clear
-                slash.lineWidth = 4
+                slash.lineWidth = 3
                 slash.stroke()
                 NSGraphicsContext.restoreGraphicsState()
                 NSColor.black.setStroke()
-                slash.lineWidth = 1.8
+                slash.lineWidth = 1.2
                 slash.stroke()
             }
             return true
@@ -263,7 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     private func updateIcon() {
         item.button?.image = busy
-            ? NSImage(systemSymbolName: "hourglass", accessibilityDescription: "Switching")
+            ? StatusIcon.switching
             : (enabled ? StatusIcon.awake : StatusIcon.normalSleep)
         item.button?.image?.isTemplate = true
         let status = busy ? "Switching…" : (enabled ? "Keep Awake: On" : "Keep Awake: Off — normal sleep")
