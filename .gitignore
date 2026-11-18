@@ -1,0 +1,6 @@
+Build/
+Release/
+transfer/
+*.zip
+*.dmg
+.DS_Store
